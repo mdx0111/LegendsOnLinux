@@ -118,8 +118,8 @@ def login(on_code=None, cancel=None):
 
 
 def logout():
-    for path in (TOKEN_FILE, C.PREAUTH):
-        path.unlink(missing_ok=True)
+    TOKEN_FILE.unlink(missing_ok=True)
+    _forget_preauth()
     # The game reads the token from the prefix's registry; remove that copy too.
     if (C.PFX / "system.reg").is_file():
         from .prefix import write_registry
@@ -133,6 +133,7 @@ def logout():
 
 def _forget_preauth():
     C.PREAUTH.unlink(missing_ok=True)
+    C.TITLE_PREAUTH.unlink(missing_ok=True)
 
 
 def refresh():
@@ -271,21 +272,59 @@ def preauth(force=False):
 
     Returns the Wine path of the file, or raises LolError.
     """
-    try:
-        cached = json.loads(C.PREAUTH.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        cached = {}
+    cached = _read_preauth(C.PREAUTH)
     if not force and cached and not _problems(cached, REUSE_MARGIN):
         info("Xbox Live: reusing the cached sign-in")
         return wine_path(C.PREAUTH)
 
     access_token, _refresh = refresh()
+    _write_account(C.PREAUTH, json.dumps(_mint_preauth(access_token)).encode())
+    return wine_path(C.PREAUTH)
+
+
+def _read_preauth(path):
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def game_preauth():
+    """Prefer title-scoped Xbox credentials for the linked Xbox player."""
+    from . import store
+
+    fallback = preauth()
+    xuid = _read_preauth(C.PREAUTH).get("xbl_xuid")
+    if not xuid or not store.signed_in():
+        return fallback
+    cached = _read_preauth(C.TITLE_PREAUTH)
+    if cached.get("xbl_xuid") == xuid and not _problems(cached, REUSE_MARGIN):
+        return wine_path(C.TITLE_PREAUTH)
+
+    try:
+        access_token, device_rps = store.xbox_tickets()
+        payload = _mint_preauth(access_token, device_rps=device_rps, expected_xuid=xuid)
+        _write_account(C.TITLE_PREAUTH, json.dumps(payload).encode())
+    except (LolError, OSError) as exc:
+        detail = str(exc) if isinstance(exc, LolError) else "Xbox title sign-in could not be completed."
+        warn(f"{detail} Using the linked Xbox sign-in. Online multiplayer may be unavailable.")
+        return fallback
+    return wine_path(C.TITLE_PREAUTH)
+
+
+def _mint_preauth(access_token, *, device_rps=None, expected_xuid=None):
     key, device_id = _load_device_key()
     signer = _Signer(key)
+    client_id = C.TITLE_MSA_CLIENT_ID if device_rps else C.MSA_CLIENT_ID
+    device_properties = {"AuthMethod": "ProofOfPossession", "Id": device_id}
+    if device_rps:
+        device_properties = {"AuthMethod": "RPS", "SiteName": "user.auth.xboxlive.com",
+                             "RpsTicket": "d=" + device_rps}
 
     status, device = signer.post("https://device.auth.xboxlive.com/device/authenticate", {
         "RelyingParty": "http://auth.xboxlive.com", "TokenType": "JWT",
-        "Properties": {"AuthMethod": "ProofOfPossession", "Id": device_id,
+        "Properties": {**device_properties,
                        "DeviceType": "Win32", "Version": "10.0.22631",
                        "ProofKey": signer.proof_key}})
     if status != 200 or not device.get("Token"):
@@ -306,14 +345,18 @@ def preauth(force=False):
                                    {"RelyingParty": rp, "TokenType": "JWT", "Properties": props})
         return answer if code == 200 and answer.get("Token") else None
 
-    def sisu(rp):
+    def sisu(rp, require_title=False):
         code, answer = signer.post("https://sisu.xboxlive.com/authorize", {
-            "AccessToken": "t=" + access_token, "AppId": C.MSA_CLIENT_ID,
+            "AccessToken": "t=" + access_token, "AppId": client_id,
             "deviceToken": device["Token"], "Sandbox": "RETAIL",
             "UseModernGamertag": True, "SiteName": "user.auth.xboxlive.com",
             "RelyingParty": rp, "OfferTermsAcceptance": True, "AcceptOffers": True,
             "ProofKey": signer.proof_key})
         token = answer.get("AuthorizationToken") if code == 200 else None
+        if require_title:
+            title = answer.get("TitleToken")
+            if not isinstance(title, dict) or not title.get("Token"):
+                return None
         return token if isinstance(token, dict) and token.get("Token") else None
 
     def authorize(rp):
@@ -321,10 +364,14 @@ def preauth(force=False):
         return sisu(rp) or xsts(rp, True) or xsts(rp) or {}
 
     achievements = xsts(C.RP_XBOXLIVE) or {}
-    profile = authorize(C.RP_XBOXLIVE)
+    profile = sisu(C.RP_XBOXLIVE, require_title=True) if device_rps else authorize(C.RP_XBOXLIVE)
+    if device_rps and not profile:
+        raise LolError("Xbox Live did not authorize the Legends title for this account.")
+    claims = _claims(profile)
+    if expected_xuid and claims.get("xid") != expected_xuid:
+        raise LolError("The Microsoft Store and Xbox Live accounts differ.")
     playfab = authorize(C.RP_PLAYFAB)
     licensing = authorize(C.RP_LICENSING)
-    claims = _claims(profile)
 
     out = {
         "device_id": device_id,
@@ -364,13 +411,12 @@ def preauth(force=False):
     problems = _problems(out)
     if problems:
         raise LolError("Xbox Live sign-in is incomplete (" + ", ".join(problems) + ").")
-    _write_account(C.PREAUTH, json.dumps(out).encode())
     got = ["device", "user", "profile"] + [n for n, a in (("PlayFab", playfab),
                                                          ("licensing", licensing)) if a.get("Token")]
     ok(f"Xbox Live: signed in as {out.get('xbl_gamertag') or out['xbl_xuid']} ({', '.join(got)})")
     if not playfab.get("Token"):
         warn("Xbox Live: no PlayFab token; the game will try to get one itself.")
-    return wine_path(C.PREAUTH)
+    return out
 
 
 def gamertag():

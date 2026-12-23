@@ -72,6 +72,7 @@ def login():
     if _cancelled:
         raise LolError("The Microsoft Store sign-in was cancelled.")
     if code == 0 and signed_in():
+        C.TITLE_PREAUTH.unlink(missing_ok=True)
         ok("Microsoft Store account linked")
         return True
     raise LolError(f"The Microsoft Store sign-in did not complete (exit {code})."
@@ -82,7 +83,26 @@ def logout(device=False):
     binary = ensure_xodus()
     subprocess.run([str(binary), "logout"] + (["--device"] if device else []),
                    env=env(), capture_output=True)
+    C.TITLE_PREAUTH.unlink(missing_ok=True)
     ok("Microsoft Store account unlinked" + (" and device forgotten" if device else ""))
+
+def xbox_tickets():
+    """Exchange the signed-in Store session for Legends' Windows RPS tickets."""
+    try:
+        result = subprocess.run(
+            [str(ensure_xodus()), "xbl-ticket", "--client-id", C.TITLE_MSA_CLIENT_ID],
+            env=env(), stdin=subprocess.DEVNULL, capture_output=True, timeout=30,
+            check=True,
+        )
+        tickets = json.loads(result.stdout)
+        if isinstance(tickets, dict) and all(
+            isinstance(tickets.get(field), str) and tickets[field]
+            for field in ("user_token", "device_rps")
+        ):
+            return tickets["user_token"], tickets["device_rps"]
+    except (subprocess.SubprocessError, OSError, ValueError):
+        pass
+    raise LolError("Microsoft Store sign-in did not provide Legends Xbox tickets.")
 
 
 def _require_sign_in():

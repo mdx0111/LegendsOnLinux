@@ -36,6 +36,7 @@ COMPAT = DATA / "prefix"
 PFX = COMPAT / "pfx"
 ACCOUNT = DATA / "account"
 PREAUTH = ACCOUNT / "device.json"
+TITLE_PREAUTH = ACCOUNT / "title-device.json"
 RUN = DATA / "run"
 SETTINGS = DATA / "settings.json"
 DEFAULT_GAME_DIR = DATA / "game"
@@ -80,11 +81,11 @@ UMU_RUN_SHA256 = "577181dbff2eccdaa78b411c0fd1aa7fde574028449c3e0e99f508536a7687
 # --- Xodus: Store sign-in, licence, download and decryption ------------------
 # https://github.com/xodus-gaming/xodus (GPL-3.0), as built and published by
 # BedrockOnLinux (commit 64d39eb plus its licensing patches).
-XODUS_REV = "64d39eb87a56-p7"
+XODUS_REV = "64d39eb87a56-p15"
 XODUS_ASSET = f"xodus-cli-{XODUS_REV}.tar.gz"
 XODUS_URL = ("https://github.com/Wyze3306/BedrockOnLinux/releases/download/"
              f"xodus-{XODUS_REV}/{XODUS_ASSET}")
-XODUS_SHA256 = "7cedf6b45e5389a62b2ad84c2b9cb0cd218eab3e85962e516e364395c441f64f"
+XODUS_SHA256 = "438a4b7189043b1a82a062ebd059fffedcc30741352ad8ddcb43ed1a03f5c42b"
 
 # --- OpenSSL XCurl: PlayFab over OpenSSL instead of Wine's Schannel ----------
 XCURL_REV = "504bb166e4e7"
@@ -98,6 +99,8 @@ CACERT_URL = "https://curl.se/ca/cacert.pem"
 # WineGDK's XUser refreshes the token it finds in the registry with this MSA
 # application ID, so the device-code sign-in has to use the same one.
 MSA_CLIENT_ID = "0000000048183522"
+# Minecraft Legends for Windows, from the installed MicrosoftGame.config.
+TITLE_MSA_CLIENT_ID = "000000004C5D37D8"
 MSA_SCOPE = "service::user.auth.xboxlive.com::MBI_SSL"
 MSA_CONNECT = "https://login.live.com/oauth20_connect.srf"
 MSA_TOKEN = "https://login.live.com/oauth20_token.srf"

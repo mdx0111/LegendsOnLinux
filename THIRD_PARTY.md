@@ -9,8 +9,9 @@ https://github.com/Wyze3306/BedrockOnLinux (commit f976cd5)
   `bol/auth.py` and `bol/xodus.py`.
 - At runtime the launcher downloads BedrockOnLinux's published builds: the
   WineGDK engine (`engine-wow64-archs-native20`), xodus-cli
-  (`xodus-64d39eb87a56-p7`) and the OpenSSL XCurl set (`xcurl-504bb166e4e7`).
-  Each is pinned by SHA-256.
+  (`xodus-64d39eb87a56-p15`) and the OpenSSL XCurl set (`xcurl-504bb166e4e7`).
+  Each is pinned by SHA-256. The Windows Xbox ticket exchange uses the
+  [Xodus p15 patch](https://github.com/Wyze3306/BedrockOnLinux/commit/079bceef714fa234625fbd2a652cf280fc1826cb).
 
     Copyright (c) 2026 BedrockOnLinux contributors
     (MIT licence text: see LICENSE; identical terms.)
