@@ -33,6 +33,11 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.7" date="2026-12-24">
+      <description>
+        <p>Versus matchmaking now works: the launcher gets Xbox credentials specific to Minecraft Legends. Use the same Microsoft account for the Store and Xbox Live sign-ins.</p>
+      </description>
+    </release>
     <release version="0.1.6" date="2026-12-24">
       <description>
         <p>Fixes a Microsoft Store sign-in that could be lost right after signing in, and downloads that stopped when the first server refused. xodus-cli is updated to a build that handles both.</p>
