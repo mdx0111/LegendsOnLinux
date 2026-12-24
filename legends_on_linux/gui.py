@@ -18,12 +18,12 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QThread, QTimer, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QFont, QGuiApplication, QIcon, QPixmap
 from PySide6.QtWidgets import (
-    QApplication, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QMainWindow,
+    QApplication, QDialog, QDialogButtonBox, QFileDialog, QFrame, QHeaderView, QHBoxLayout, QLabel, QMainWindow,
     QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSizePolicy,
-    QToolButton, QVBoxLayout, QWidget,
+    QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from . import auth, deps, launch, prefix, store, util
+from . import auth, deps, launch, prefix, saves, store, util
 from . import config as C
 from .util import LolError, load_settings, save_settings
 
@@ -67,6 +67,28 @@ QMenu { background: #152232; border: 1px solid #2c4560; }
 QMenu::item { padding: 6px 22px; }
 QMenu::item:selected { background: #24394f; }
 QDialog { background: #0d1520; }
+QTreeWidget#xboxSaveList {
+    background: #101b29; alternate-background-color: #152232;
+    border: 1px solid #2c4560;
+    selection-background-color: #254567; selection-color: #ffffff;
+}
+QTreeWidget#xboxSaveList::item { padding: 5px 0; }
+QTreeWidget#xboxSaveList QHeaderView { background: #1d2f44; }
+QTreeWidget#xboxSaveList QHeaderView::section {
+    background: #1d2f44; color: #d4e0ec; padding: 6px 8px;
+    border: none; border-bottom: 1px solid #2c4560;
+}
+QTreeWidget#xboxSaveList::corner { background: #1d2f44; }
+QTreeWidget#xboxSaveList QScrollBar:vertical { background: #101b29; width: 12px; }
+QTreeWidget#xboxSaveList QScrollBar:horizontal { background: #101b29; height: 12px; }
+QTreeWidget#xboxSaveList QScrollBar::handle {
+    background: #38536f; min-height: 24px; min-width: 24px; border-radius: 4px;
+}
+QTreeWidget#xboxSaveList QScrollBar::add-line,
+QTreeWidget#xboxSaveList QScrollBar::sub-line { width: 0; height: 0; }
+QTreeWidget#xboxSaveList QScrollBar::add-page,
+QTreeWidget#xboxSaveList QScrollBar::sub-page { background: transparent; }
+QToolTip { background: #1d2f44; color: #e6edf5; border: 1px solid #2c4560; }
 QLabel#code { font-size: 26pt; font-weight: 800; letter-spacing: 4px; color: #ffffff;
     background: #152232; border: 1px solid #2c4560; border-radius: 8px; padding: 10px 24px; }
 """
@@ -253,6 +275,10 @@ class MainWindow(QMainWindow):
         change.clicked.connect(self._change_folder)
         self.game_row.layout().insertWidget(2, change)
         layout.addWidget(self.game_row)
+        layout.addWidget(separator())
+        self.saves_row = Row("Xbox cloud saves", "Import your Xbox saves and keep a local backup.",
+                             "Import from Xbox…", self._import_xbox_clicked)
+        layout.addWidget(self.saves_row)
         outer.addWidget(game)
 
         # log
@@ -375,6 +401,7 @@ class MainWindow(QMainWindow):
         playing = self.game is not None
         for button in (self.store_row.button, self.xbox_row.button, self.game_row.button):
             button.setEnabled(not busy and not playing)
+        self.saves_row.button.setEnabled(not busy and not playing and auth.signed_in())
         if playing:
             self.play_button.setText("STOP")
             self.play_button.setObjectName("stop")
@@ -392,7 +419,7 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------ running work
 
-    def _run(self, status, fn, *args, after=None, cancel=None, **kwargs):
+    def _run(self, status, fn, *args, after=None, cancel=None, on_error=None, **kwargs):
         if self._busy():
             return
         self.status.setText(status)
@@ -411,6 +438,8 @@ class MainWindow(QMainWindow):
             self._finish()
             self.status.setText("Failed — see the log for details")
             self._append_log("warn", message)
+            if on_error:
+                on_error()
             QMessageBox.warning(self, "LegendsOnLinux", message)
             self.refresh()
 
@@ -460,6 +489,123 @@ class MainWindow(QMainWindow):
         self.log_button.setText("Hide log" if visible else "Show log")
 
     # ------------------------------------------------------------ accounts
+
+    def _import_xbox_clicked(self):
+        if self._busy():
+            return
+        if launch.running():
+            QMessageBox.warning(self, "Import Xbox saves", "Close Minecraft Legends first.")
+            return
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Choose Xbox saves")
+        dialog.resize(700, 330)
+        layout = QVBoxLayout(dialog)
+        message = QLabel("Connecting to Xbox cloud saves …")
+        message.setWordWrap(True)
+        layout.addWidget(message)
+        progress_bar = QProgressBar()
+        progress_bar.setRange(0, 0)
+        layout.addWidget(progress_bar)
+
+        tree = QTreeWidget()
+        tree.setObjectName("xboxSaveList")
+        tree.setAlternatingRowColors(True)
+        tree.setRootIsDecorated(False)
+        tree.setHeaderLabels(("Save", "Campaign ID", "Last saved (UTC)", "Containers"))
+        header = tree.header()
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(0, QHeaderView.Stretch)
+        tree.hide()
+        layout.addWidget(tree)
+        loading_space = QWidget()
+        layout.addWidget(loading_space, 1)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        import_button = buttons.button(QDialogButtonBox.Ok)
+        import_button.setText("Import selected")
+        import_button.setEnabled(False)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+
+        rows = []
+        choices = []
+        temporary = None
+        dismissed = False
+
+        def update_selection():
+            import_button.setEnabled(any(row.checkState(0) == Qt.Checked for row in rows))
+
+        tree.itemChanged.connect(update_selection)
+
+        def loading_message(_level, line):
+            if not dismissed and temporary is None:
+                message.setText(line.splitlines()[0] if line else "")
+
+        def loading_progress(label, done, total):
+            if not dismissed and temporary is None and total:
+                progress_bar.setRange(0, 1000)
+                progress_bar.setValue(int(1000 * done / total))
+                progress_bar.setFormat(f"{label}  ·  {human(done)} / {human(total)}  (%p%)")
+
+        def ready(preview):
+            nonlocal temporary
+            downloaded, saves_found = preview
+            if dismissed:
+                downloaded.cleanup()
+                return
+            temporary = downloaded
+            choices.extend(saves_found)
+            for choice in choices:
+                stamp = choice.modified[:19].replace("T", " ")
+                row = QTreeWidgetItem(tree, (choice.name, choice.world_id or "", stamp,
+                                             str(len(choice.containers))))
+                row.setCheckState(0, Qt.Unchecked)
+                tooltip = choice.name
+                if choice.conflicts:
+                    row.setFlags(row.flags() & ~Qt.ItemIsUserCheckable)
+                    row.setText(0, f"{choice.name} (already on this PC)")
+                    tooltip += "\nAlready on this PC"
+                row.setToolTip(0, tooltip)
+                rows.append(row)
+            self.bridge.log.disconnect(loading_message)
+            self.bridge.progress.disconnect(loading_progress)
+            message.setText("Select campaigns to add. Saves already on this PC are unavailable "
+                            "to select. Your previous saves will be backed up.")
+            progress_bar.hide()
+            loading_space.hide()
+            tree.show()
+
+        self.bridge.log.connect(loading_message, Qt.QueuedConnection)
+        self.bridge.progress.connect(loading_progress, Qt.QueuedConnection)
+        self._run("Downloading Xbox saves …", saves.prepare_xbox_import,
+                  after=ready, on_error=dialog.reject)
+        accepted = dialog.exec() == QDialog.Accepted
+        dismissed = True
+        if temporary is None:
+            self.bridge.log.disconnect(loading_message)
+            self.bridge.progress.disconnect(loading_progress)
+        if not accepted or temporary is None:
+            if temporary is not None:
+                temporary.cleanup()
+            dialog.deleteLater()
+            return
+
+        selected = [choice for choice, row in zip(choices, rows) if row.checkState(0) == Qt.Checked]
+        dialog.deleteLater()
+
+        def imported(result):
+            count, backup = result
+            message = f"Imported {count} Xbox save containers. Open Campaign to play."
+            if backup is not None:
+                message += f"\n\nPrevious saves backup:\n{backup}"
+            self._append_log("ok", message)
+            QMessageBox.information(self, "Xbox saves imported", message)
+
+        self._run("Importing Xbox saves …", saves.import_xbox_selection, temporary, selected,
+                  after=imported)
 
     def _store_clicked(self):
         if store.signed_in():

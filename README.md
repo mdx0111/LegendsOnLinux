@@ -12,7 +12,7 @@ the game in to Xbox Live.
 > **Status: early.** The game reaches the main menu, signs in to Xbox Live
 > and saves locally. Versus matchmaking works: it has found and joined a game
 > with other players. Joining a friend by invite is untested. Saves stay on
-> this PC and do **not** sync with your Xbox/Windows cloud saves.
+> this PC. This test checkout can download and import Xbox cloud saves.
 
 ## Why Minecraft Legends needs more than Proton
 
@@ -169,6 +169,67 @@ folder instead of downloading it again:
 Use the same Microsoft account for both sign-ins to play multiplayer. At
 launch, the Store session lets Xbox issue credentials scoped to Minecraft
 Legends. The launcher uses them only when they match the linked Xbox player.
+
+### Transfer saves between Linux and Windows
+
+Close Minecraft Legends before running these commands. On Windows, use
+Microsoft's [`xgamesaveutil`](https://learn.microsoft.com/en-us/gaming/gdk/docs/tools/tools-pc/commandlinetools/gr-xgamesaveutil)
+with the Microsoft Store edition of Legends installed.
+
+To move saves from Linux to Windows, export on Linux using the same Microsoft
+account email that holds the Windows saves:
+
+```sh
+./legends-on-linux saves export legends-linux.xml --account you@example.com
+```
+
+Copy the XML to Windows. Back up any existing Windows saves with the export
+command below before importing. Windows replaces the containers named in the
+XML when you import it.
+
+```powershell
+xgamesaveutil import legends-linux.xml /pfn:Microsoft.BadgerWin10_8wekyb3d8bbwe /scid:00000000-0000-0000-0000-000061b215ae
+```
+
+Start Legends on Windows after importing to let Windows handle Xbox cloud
+sync. To move Xbox saves in the other direction, let Legends finish syncing on
+Windows first, close it, and export its local cache:
+
+```powershell
+xgamesaveutil export legends-windows.xml /pfn:Microsoft.BadgerWin10_8wekyb3d8bbwe /scid:00000000-0000-0000-0000-000061b215ae
+```
+
+Copy the XML back to Linux and import it:
+
+```sh
+./legends-on-linux saves import legends-windows.xml
+```
+
+If an incoming container or campaign already exists on Linux, the import stops
+before writing any new saves. A successful import keeps a backup of the prior
+save tree.
+The XML contains the save data and may contain your account email.
+
+### Download Xbox saves directly on Linux
+
+With the Xbox Live account linked and the game closed, select **Import from
+Xbox…** in the launcher. Choose campaigns by in-game name, ID, and last
+save time. Campaigns already on this PC are marked unavailable for import.
+New campaigns are added alongside your existing saves, with a backup of the
+previous save tree. Open **⋮ → Open saves
+folder** to find the backup.
+
+To download a snapshot for manual import, use:
+
+```sh
+./legends-on-linux saves download legends-xbox.xml
+./legends-on-linux saves import legends-xbox.xml
+```
+
+The download only reads Xbox Connected Storage. Import is a separate operation
+so you can choose when to update the local prefix. Use the Windows transfer
+above to upload a Linux save through Windows. The direct download uses the
+[Connected Storage endpoints documented by Xodus](https://github.com/xodus-gaming/xodus/blob/main/docs/xbox/titlestorage.md).
 
 ## Security and privacy
 
