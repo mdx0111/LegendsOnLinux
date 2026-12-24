@@ -10,8 +10,9 @@ the game in to Xbox Live.
 ![The LegendsOnLinux launcher window](docs/images/launcher.png)
 
 > **Status: early.** The game reaches the main menu, signs in to Xbox Live
-> and saves locally. Online multiplayer is untested. Saves stay on this PC and
-> do **not** sync with your Xbox/Windows cloud saves.
+> and saves locally. Versus matchmaking can search for games and create a
+> lobby. Joining with a second player still needs testing. Xbox/Windows cloud
+> save sync is unavailable.
 
 ## Why Minecraft Legends needs more than Proton
 
@@ -164,6 +165,10 @@ folder instead of downloading it again:
    PC as one of the (up to ten) Store devices on your account.
 2. **Xbox Live** (`login --xbox`): open the link shown and enter the code.
    This is the account the game itself plays as.
+
+Use the same Microsoft account for both sign-ins to play multiplayer. At
+launch, the Store session lets Xbox issue credentials scoped to Minecraft
+Legends. The launcher uses them only when they match the linked Xbox player.
 
 ## Security and privacy
 

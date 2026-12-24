@@ -81,7 +81,7 @@ def build(offline=False, debug=False):
     elif not auth.signed_in():
         raise LolError("No Xbox Live account is linked for the game. Run:  legends-on-linux login")
     else:
-        preauth_path = auth.preauth()
+        preauth_path = auth.game_preauth()
         refresh_token = auth.current_refresh_token()
     prefix.write_registry(refresh_token)
 

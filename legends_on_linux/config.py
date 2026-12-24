@@ -36,6 +36,8 @@ COMPAT = DATA / "prefix"
 PFX = COMPAT / "pfx"
 ACCOUNT = DATA / "account"
 PREAUTH = ACCOUNT / "device.json"
+TITLE_PREAUTH = ACCOUNT / "title-device.json"
+TITLE_PREAUTH_FAILURE = ACCOUNT / "title-preauth-failure"
 RUN = DATA / "run"
 SETTINGS = DATA / "settings.json"
 DEFAULT_GAME_DIR = DATA / "game"
@@ -98,6 +100,8 @@ CACERT_URL = "https://curl.se/ca/cacert.pem"
 # WineGDK's XUser refreshes the token it finds in the registry with this MSA
 # application ID, so the device-code sign-in has to use the same one.
 MSA_CLIENT_ID = "0000000048183522"
+# Minecraft Legends for Windows, from the installed MicrosoftGame.config.
+TITLE_MSA_CLIENT_ID = "000000004C5D37D8"
 MSA_SCOPE = "service::user.auth.xboxlive.com::MBI_SSL"
 MSA_CONNECT = "https://login.live.com/oauth20_connect.srf"
 MSA_TOKEN = "https://login.live.com/oauth20_token.srf"
