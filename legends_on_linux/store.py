@@ -23,6 +23,7 @@ import sys
 import termios
 from pathlib import Path
 
+from . import auth
 from . import config as C
 from .deps import ensure_xodus
 from .util import LolError, info, ok, progress, progress_done, warn
@@ -72,7 +73,7 @@ def login():
     if _cancelled:
         raise LolError("The Microsoft Store sign-in was cancelled.")
     if code == 0 and signed_in():
-        C.TITLE_PREAUTH.unlink(missing_ok=True)
+        auth.clear_title_preauth()
         ok("Microsoft Store account linked")
         return True
     raise LolError(f"The Microsoft Store sign-in did not complete (exit {code})."
@@ -80,28 +81,42 @@ def login():
 
 
 def logout(device=False):
+    auth.clear_title_preauth()
     binary = ensure_xodus()
     subprocess.run([str(binary), "logout"] + (["--device"] if device else []),
                    env=env(), capture_output=True)
-    C.TITLE_PREAUTH.unlink(missing_ok=True)
     ok("Microsoft Store account unlinked" + (" and device forgotten" if device else ""))
+
 
 def xbox_tickets():
     """Exchange the signed-in Store session for Legends' Windows RPS tickets."""
     try:
         result = subprocess.run(
             [str(ensure_xodus()), "xbl-ticket", "--client-id", C.TITLE_MSA_CLIENT_ID],
-            env=env(), stdin=subprocess.DEVNULL, capture_output=True, timeout=30,
+            env=env(), stdin=subprocess.DEVNULL, capture_output=True, timeout=8,
             check=True,
         )
+    except subprocess.TimeoutExpired as exc:
+        raise LolError("Microsoft Store Xbox ticket exchange timed out.") from exc
+    except subprocess.CalledProcessError as exc:
+        lines = _ANSI.sub("", (exc.stderr or b"").decode("utf-8", errors="replace")).strip().splitlines()
+        detail = lines[-1] if lines else f"xodus-cli exited with code {exc.returncode}"
+        detail = re.sub(r"[^\s]{48,}", "[redacted]", detail)[:240]
+        if "not logged in" in detail.lower():
+            detail += ". Run: legends-on-linux login --store"
+        raise LolError(f"Microsoft Store Xbox ticket exchange failed. {detail}") from exc
+    except OSError as exc:
+        raise LolError("Could not start xodus-cli for Xbox ticket exchange.") from exc
+
+    try:
         tickets = json.loads(result.stdout)
-        if isinstance(tickets, dict) and all(
-            isinstance(tickets.get(field), str) and tickets[field]
-            for field in ("user_token", "device_rps")
-        ):
-            return tickets["user_token"], tickets["device_rps"]
-    except (subprocess.SubprocessError, OSError, ValueError):
-        pass
+    except ValueError as exc:
+        raise LolError("Microsoft Store Xbox ticket exchange returned invalid data.") from exc
+    if isinstance(tickets, dict) and all(
+        isinstance(tickets.get(field), str) and tickets[field]
+        for field in ("user_token", "device_rps")
+    ):
+        return tickets["user_token"], tickets["device_rps"]
     raise LolError("Microsoft Store sign-in did not provide Legends Xbox tickets.")
 
 
