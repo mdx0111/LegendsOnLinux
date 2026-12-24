@@ -10,9 +10,9 @@ the game in to Xbox Live.
 ![The LegendsOnLinux launcher window](docs/images/launcher.png)
 
 > **Status: early.** The game reaches the main menu, signs in to Xbox Live
-> and saves locally. Versus matchmaking can search for games and create a
-> lobby. Joining with a second player still needs testing. Xbox/Windows cloud
-> save sync is unavailable.
+> and saves locally. Versus matchmaking works: it has found and joined a game
+> with other players. Joining a friend by invite is untested. Saves stay on
+> this PC and do **not** sync with your Xbox/Windows cloud saves.
 
 ## Why Minecraft Legends needs more than Proton
 

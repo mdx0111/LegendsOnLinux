@@ -340,9 +340,18 @@ def _mint_title_in_worker(xuid):
             [sys.executable, "-m", "legends_on_linux.auth"],
             input=json.dumps(xuid), text=True, capture_output=True,
             timeout=TITLE_ATTEMPT_TIMEOUT, env=environment, check=True,
+            cwd=python_path[0],  # -m puts the current folder first on sys.path
         )
     except subprocess.TimeoutExpired as exc:
         raise LolError("Legends Xbox title sign-in timed out.") from exc
+    except subprocess.CalledProcessError as exc:
+        # The last traceback line can quote a reply; name only the exception.
+        lines = (exc.stderr or "").strip().splitlines()
+        kind = re.match(r"[A-Za-z_][\w.]*(?=:|$)", lines[-1]) if lines else None
+        raise LolError("The Legends Xbox title sign-in helper stopped unexpectedly ("
+                       + (kind.group() if kind else f"exit {exc.returncode}") + ").") from exc
+    if not result.stdout.strip():
+        raise LolError("The Legends Xbox title sign-in helper returned nothing.")
     reply = json.loads(result.stdout)
     if "error" in reply:
         raise LolError(reply["error"])
@@ -378,8 +387,12 @@ def game_preauth():
             last_failure = C.TITLE_PREAUTH_FAILURE.stat().st_mtime
         except FileNotFoundError:
             last_failure = 0
-        if 0 <= time.time() - last_failure < TITLE_FAILURE_COOLDOWN:
-            warn("Using the linked Xbox sign-in after a recent title sign-in failure.")
+        elapsed = time.time() - last_failure
+        if 0 <= elapsed < TITLE_FAILURE_COOLDOWN:
+            minutes = max(1, round((TITLE_FAILURE_COOLDOWN - elapsed) / 60))
+            warn("Using the linked Xbox sign-in after a recent title sign-in failure. "
+                 "Online multiplayer may be unavailable. The launcher tries again in about "
+                 f"{minutes} minute{'' if minutes == 1 else 's'}, or right away after a new sign-in.")
             return fallback_path
 
         payload = _mint_title_in_worker(fallback["xbl_xuid"])
