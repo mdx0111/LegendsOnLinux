@@ -7,7 +7,7 @@ import signal
 import subprocess
 from pathlib import Path
 
-from . import auth, deps, prefix, store
+from . import auth, deps, prefix, saves, store
 from . import config as C
 from .util import LolError, info, load_settings, ok, warn
 
@@ -72,6 +72,7 @@ def build(offline=False, debug=False):
     deps.ensure_all()
     prefix.require_prefix_idle(C.PFX, "start the game")
     prefix.ensure_prefix()
+    saves.recover_pending_import()
     install_xcurl(directory)
 
     preauth_path = None

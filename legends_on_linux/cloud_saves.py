@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 import base64
+import http.client
 import json
 import os
 import re
@@ -24,10 +25,24 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def download_to(destination):
+class DownloadCancelled(Exception):
+    """The user closed the import picker during download."""
+
+
+def download_to(destination, *, cancel=None):
     """Stage a consistent snapshot of the linked user's cloud save containers."""
+    def check_cancel():
+        if cancel is not None and cancel.is_set():
+            raise DownloadCancelled()
+
+    check_cancel()
     # Connected Storage rejects the title claim accepted by matchmaking.
-    auth.preauth()
+    try:
+        auth.preauth()
+    except http.client.HTTPException as exc:
+        check_cancel()
+        raise LolError("Could not complete Xbox sign-in for the save download.") from exc
+    check_cancel()
     payload = auth._read_preauth(C.PREAUTH)
     xuid = str(payload.get("xbl_xuid") or "")
     if not re.fullmatch(r"[0-9]+", xuid) or not payload.get("xbl_uhs") or not payload.get("xbl_token"):
@@ -39,6 +54,7 @@ def download_to(destination):
 
     def get(path, limit, *, on_bytes=None):
         nonlocal request_count
+        check_cancel()
         request_count += 1
         request = urllib.request.Request(url + path, headers={
             "Authorization": f"XBL3.0 x={payload['xbl_uhs']};{payload['xbl_token']}",
@@ -48,20 +64,22 @@ def download_to(destination):
         })
         try:
             with opener.open(request, timeout=30) as response:
-                if on_bytes is None:
-                    data = response.read(limit + 1)
-                else:
-                    data = bytearray()
-                    while len(data) <= limit:
-                        chunk = response.read(min(512 * 1024, limit + 1 - len(data)))
-                        if not chunk:
-                            break
-                        data.extend(chunk)
+                data = bytearray()
+                while len(data) <= limit:
+                    check_cancel()
+                    chunk = response.read1(min(512 * 1024, limit + 1 - len(data)))
+                    if not chunk:
+                        break
+                    data.extend(chunk)
+                    if on_bytes is not None:
                         on_bytes(len(data))
         except urllib.error.HTTPError as exc:
+            check_cancel()
             raise LolError(f"Xbox Connected Storage returned HTTP {exc.code}.") from exc
-        except OSError as exc:
+        except (OSError, http.client.HTTPException) as exc:
+            check_cancel()
             raise LolError("Could not complete the Xbox Connected Storage download.") from exc
+        check_cancel()
         if len(data) > limit:
             raise LolError("Xbox returned more save data than expected.")
         return data

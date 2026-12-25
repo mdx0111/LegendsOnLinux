@@ -1,23 +1,30 @@
 # SPDX-License-Identifier: MIT
 
 import base64
+import http.client
+import io
+import json
+import threading
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from legends_on_linux import saves
+from legends_on_linux import cloud_saves, config as C, saves
 from legends_on_linux.util import LolError
 
 
 class AddOnlyImports(unittest.TestCase):
     def setUp(self):
-        temp = self.enterContext(tempfile.TemporaryDirectory())
-        self.root = Path(temp) / saves.SCID
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name) / saves.SCID
         self.root.mkdir()
-        self.staged = Path(temp) / "staged"
+        self.staged = Path(temp.name) / "staged"
         self.staged.mkdir()
-        self.enterContext(patch.object(saves.prefix, "require_prefix_idle"))
+        idle = patch.object(saves.prefix, "require_prefix_idle")
+        idle.start()
+        self.addCleanup(idle.stop)
 
     def container(self, parent, path, data, *, display=True):
         name = base64.urlsafe_b64encode(path.encode()).decode().rstrip("=")
@@ -60,14 +67,51 @@ class AddOnlyImports(unittest.TestCase):
         self.assertEqual((self.root / incoming.name / "blob_0").read_bytes(), b"Cloud")
         self.assertEqual((backup / self.root.name / previous.name / "blob_0").read_bytes(), b"Local")
 
-    def test_failed_install_rolls_back_new_containers_only(self):
+    def test_interruption_rolls_back_containers_already_published(self):
         previous = self.container(self.root, "minecraftWorlds/local/levelname.txt", b"Local")
         self.container(self.staged, "minecraftWorlds/cloud/levelname.txt", b"Cloud")
-        with patch.object(saves.os, "link", side_effect=OSError("write failed")):
-            with self.assertRaises(OSError):
+        self.container(self.staged, "minecraftWorlds/cloud/level.dat", b"Data")
+        publish = saves._rename_new
+
+        def interrupt_after_rename(source, target):
+            publish(source, target)
+            raise KeyboardInterrupt()
+
+        with patch.object(saves, "_rename_new", side_effect=interrupt_after_rename):
+            with self.assertRaises(KeyboardInterrupt):
                 saves._install_staged(self.root, self.staged)
         self.assertEqual(list(self.root.iterdir()), [previous])
         self.assertEqual((previous / "blob_0").read_bytes(), b"Local")
+        self.assertFalse(saves._journal_path(self.root).exists())
+
+    def test_restart_recovers_only_directories_owned_by_the_journal(self):
+        previous = self.container(self.root, "minecraftWorlds/local/levelname.txt", b"Local")
+        incoming = self.container(self.staged, "minecraftWorlds/cloud/levelname.txt", b"Cloud")
+        status = incoming.stat()
+        journal = saves._journal_path(self.root)
+        journal.write_text(json.dumps({
+            incoming.name: [status.st_dev, status.st_ino],
+            previous.name: [status.st_dev, status.st_ino],
+        }))
+        saves._rename_new(incoming, self.root / incoming.name)
+
+        with patch.object(saves, "prefix_ready", return_value=True), \
+             patch.object(saves.prefix, "saves_dir", return_value=self.root.parent):
+            saves.recover_pending_import()
+
+        self.assertFalse(journal.exists())
+        self.assertEqual(list(self.root.iterdir()), [previous])
+        self.assertEqual((previous / "blob_0").read_bytes(), b"Local")
+
+    def test_unready_prefix_refuses_both_entry_points_without_creating_folders(self):
+        missing = self.root.parent / "not-created"
+        with patch.object(C, "PFX", missing), patch.object(saves.prefix, "saves_dir", return_value=missing / "saves"):
+            with self.assertRaisesRegex(LolError, "Set up"):
+                saves.prepare_xbox_import()
+            with self.assertRaisesRegex(LolError, "Set up"):
+                with saves._transfer_directory():
+                    self.fail("unready prefix accepted")
+        self.assertFalse(missing.exists())
 
     def test_picker_marks_existing_world_unavailable(self):
         self.container(self.root, "minecraftWorlds/shared/db/old.ldb", b"local")
@@ -79,6 +123,35 @@ class AddOnlyImports(unittest.TestCase):
 
         self.assertEqual([(choice.name, choice.conflicts) for choice in choices],
                          [("Existing", True), ("New", False)])
+
+
+class CloudDownloadTests(unittest.TestCase):
+    def test_http_exceptions_are_launcher_errors(self):
+        payload = {"xbl_xuid": "1", "xbl_uhs": "test", "xbl_token": "test"}
+        for error in (http.client.IncompleteRead(b"partial"), http.client.BadStatusLine("bad")):
+            with self.subTest(error=type(error).__name__), patch.object(cloud_saves.auth, "preauth"), \
+                 patch.object(cloud_saves.auth, "_read_preauth", return_value=payload), \
+                 patch.object(cloud_saves.urllib.request, "build_opener") as build:
+                build.return_value.open.side_effect = error
+                with self.assertRaisesRegex(LolError, "Could not complete"):
+                    cloud_saves.download_to(Path("."))
+
+    def test_cancellation_is_checked_between_response_chunks(self):
+        cancel = threading.Event()
+        payload = {"xbl_xuid": "1", "xbl_uhs": "test", "xbl_token": "test"}
+
+        class Response(io.BytesIO):
+            def read1(self, limit):
+                cancel.set()
+                return super().read1(limit)
+
+        with patch.object(cloud_saves.auth, "preauth"), \
+             patch.object(cloud_saves.auth, "_read_preauth", return_value=payload), \
+             patch.object(cloud_saves.urllib.request, "build_opener") as build:
+            build.return_value.open.return_value = Response(b"partial")
+            with self.assertRaises(cloud_saves.DownloadCancelled):
+                cloud_saves.download_to(Path("."), cancel=cancel)
+            build.return_value.open.assert_called_once()
 
 
 if __name__ == "__main__":

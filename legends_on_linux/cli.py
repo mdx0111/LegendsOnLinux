@@ -143,7 +143,7 @@ def cmd_status(args):
     line("Wine prefix", str(C.PFX) if has_prefix else "not created yet", has_prefix)
     active_saves = prefix.saves_dir() / saves.SCID
     count = sum(1 for p in active_saves.rglob("*") if p.is_file())
-    line("Local saves", f"{count} files in {saves}" if count else "none yet", True)
+    line("Local saves", f"{count} files in {active_saves}" if count else "none yet", True)
 
 
 def main(argv=None):
@@ -184,19 +184,11 @@ def main(argv=None):
 
     sub.add_parser("status", help="show what is set up").set_defaults(func=cmd_status)
 
-    save_parser = sub.add_parser("saves", help="transfer saves with Windows xgamesaveutil")
+    save_parser = sub.add_parser("saves", help="import a Windows save snapshot")
     save_actions = save_parser.add_subparsers(dest="save_action", required=True)
-    p = save_actions.add_parser("export", help="export an xgamesaveutil XML file")
-    p.add_argument("path", help="new XML file")
-    p.add_argument("--account", required=True, help="Microsoft account email on Windows")
-    p.set_defaults(func=saves.run)
     p = save_actions.add_parser("import", help="import an xgamesaveutil XML file")
     p.add_argument("path", help="XML file exported on Windows")
     p.set_defaults(func=saves.run)
-    p = save_actions.add_parser("download", help="download an Xbox cloud save snapshot to XML")
-    p.add_argument("path", help="new XML file")
-    p.add_argument("--account", help="Microsoft account email for optional Windows transfer")
-    p.set_defaults(func=saves.download)
 
     p = sub.add_parser("desktop-entry", help="add the launcher to the application menu")
     p.add_argument("--remove", action="store_true", help="remove it again")

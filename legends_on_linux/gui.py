@@ -401,7 +401,9 @@ class MainWindow(QMainWindow):
         playing = self.game is not None
         for button in (self.store_row.button, self.xbox_row.button, self.game_row.button):
             button.setEnabled(not busy and not playing)
-        self.saves_row.button.setEnabled(not busy and not playing and auth.signed_in())
+        prefix_ready = saves.prefix_ready()
+        self.saves_row.button.setEnabled(not busy and not playing and auth.signed_in() and prefix_ready)
+        self.saves_row.button.setToolTip("" if prefix_ready else "Set up LegendsOnLinux before importing saves.")
         if playing:
             self.play_button.setText("STOP")
             self.play_button.setObjectName("stop")
@@ -530,6 +532,7 @@ class MainWindow(QMainWindow):
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
 
+        cancel = threading.Event()
         rows = []
         choices = []
         temporary = None
@@ -552,6 +555,10 @@ class MainWindow(QMainWindow):
 
         def ready(preview):
             nonlocal temporary
+            if preview is None:
+                if not dismissed:
+                    dialog.reject()
+                return
             downloaded, saves_found = preview
             if dismissed:
                 downloaded.cleanup()
@@ -581,10 +588,11 @@ class MainWindow(QMainWindow):
         self.bridge.log.connect(loading_message, Qt.QueuedConnection)
         self.bridge.progress.connect(loading_progress, Qt.QueuedConnection)
         self._run("Downloading Xbox saves …", saves.prepare_xbox_import,
-                  after=ready, on_error=dialog.reject)
+                  cancel, after=ready, cancel=cancel.set, on_error=dialog.reject)
         accepted = dialog.exec() == QDialog.Accepted
         dismissed = True
         if temporary is None:
+            cancel.set()
             self.bridge.log.disconnect(loading_message)
             self.bridge.progress.disconnect(loading_progress)
         if not accepted or temporary is None:
@@ -715,7 +723,10 @@ class MainWindow(QMainWindow):
         if self.task is not None:
             if self.cancel_action:
                 self.cancel_action()
-            self.task.wait(5000)
+            if not self.task.wait(5000):
+                self.status.setText("Waiting for the current operation to stop …")
+                event.ignore()
+                return
         util.set_log_sink(None)
         util.set_progress_sink(None)
         super().closeEvent(event)
