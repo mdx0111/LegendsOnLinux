@@ -8,7 +8,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from . import auth, deps, launch, prefix, store
+from . import auth, deps, launch, prefix, saves, store
 from . import config as C
 from .util import LolError, colour, load_settings, ok, save_settings
 
@@ -141,9 +141,9 @@ def cmd_status(args):
          deps.xodus_bin().is_file())
     has_prefix = (C.PFX / "system.reg").is_file()
     line("Wine prefix", str(C.PFX) if has_prefix else "not created yet", has_prefix)
-    saves = prefix.saves_dir()
-    count = sum(1 for p in saves.rglob("*") if p.is_file()) if saves.is_dir() else 0
-    line("Local saves", f"{count} files in {saves}" if count else "none yet", True)
+    active_saves = prefix.saves_dir() / saves.SCID
+    count = sum(1 for p in active_saves.rglob("*") if p.is_file())
+    line("Local saves", f"{count} files in {active_saves}" if count else "none yet", True)
 
 
 def main(argv=None):
@@ -183,6 +183,12 @@ def main(argv=None):
     p.set_defaults(func=cmd_play)
 
     sub.add_parser("status", help="show what is set up").set_defaults(func=cmd_status)
+
+    save_parser = sub.add_parser("saves", help="import a Windows save snapshot")
+    save_actions = save_parser.add_subparsers(dest="save_action", required=True)
+    p = save_actions.add_parser("import", help="import an xgamesaveutil XML file")
+    p.add_argument("path", help="XML file exported on Windows")
+    p.set_defaults(func=saves.run)
 
     p = sub.add_parser("desktop-entry", help="add the launcher to the application menu")
     p.add_argument("--remove", action="store_true", help="remove it again")

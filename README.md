@@ -12,7 +12,7 @@ the game in to Xbox Live.
 > **Status: early.** The game reaches the main menu, signs in to Xbox Live
 > and saves locally. Versus matchmaking works: it has found and joined a game
 > with other players. Joining a friend by invite is untested. Saves stay on
-> this PC and do **not** sync with your Xbox/Windows cloud saves.
+> this PC. This test checkout can download and import Xbox cloud saves.
 
 ## Why Minecraft Legends needs more than Proton
 
@@ -169,6 +169,38 @@ folder instead of downloading it again:
 Use the same Microsoft account for both sign-ins to play multiplayer. At
 launch, the Store session lets Xbox issue credentials scoped to Minecraft
 Legends. The launcher uses them only when they match the linked Xbox player.
+
+### Import a Windows save snapshot
+
+Close Minecraft Legends before importing. With the game installed on Windows,
+let it finish syncing, close it, and use Microsoft's
+[`xgamesaveutil`](https://learn.microsoft.com/en-us/gaming/gdk/docs/tools/tools-pc/commandlinetools/gr-xgamesaveutil)
+to export its local cache:
+
+```powershell
+xgamesaveutil export legends-windows.xml /pfn:Microsoft.BadgerWin10_8wekyb3d8bbwe /scid:00000000-0000-0000-0000-000061b215ae
+```
+
+Set up LegendsOnLinux before importing the XML:
+
+```sh
+./legends-on-linux saves import legends-windows.xml
+```
+
+If an incoming campaign or container already exists on Linux, the import stops.
+A successful import keeps a backup of the previous save tree.
+
+### Download Xbox saves directly on Linux
+
+With the Xbox Live account linked and the game closed, select **Import from
+Xbox…** in the launcher. Choose campaigns by in-game name, ID, and last
+save time. Campaigns already on this PC are marked unavailable for import.
+New campaigns are added alongside your existing saves, with a backup of the
+previous save tree. Open **⋮ → Open saves
+folder** to find the backup.
+
+The launcher only reads Xbox Connected Storage during import. It uses the
+[Connected Storage endpoints documented by Xodus](https://github.com/xodus-gaming/xodus/blob/main/docs/xbox/titlestorage.md).
 
 ## Security and privacy
 
