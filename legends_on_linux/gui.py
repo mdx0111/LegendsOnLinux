@@ -223,6 +223,7 @@ class MainWindow(QMainWindow):
         self.code_dialog = None
         self.xbox_cancel = None
         self.cancel_action = None
+        self._close_when_finished = False
 
         self.bridge = Bridge()
         self.bridge.log.connect(self._append_log)
@@ -431,13 +432,15 @@ class MainWindow(QMainWindow):
         self.task = Task(fn, *args, **kwargs)
 
         def finished_ok(result):
-            self._finish()
+            if self._finish():
+                return
             self.status.setText("Ready")
             if after:
                 after(result) if _accepts_arg(after) else after()
 
         def finished_error(message):
-            self._finish()
+            if self._finish():
+                return
             self.status.setText("Failed — see the log for details")
             self._append_log("warn", message)
             if on_error:
@@ -461,6 +464,10 @@ class MainWindow(QMainWindow):
             self.code_dialog.accept()
             self.code_dialog = None
         self._update_buttons()
+        if self._close_when_finished:
+            self.close()
+            QApplication.instance().quit()
+        return self._close_when_finished
 
     def _cancel(self):
         if self.cancel_action:
@@ -585,10 +592,14 @@ class MainWindow(QMainWindow):
             loading_space.hide()
             tree.show()
 
+        def reject_if_open():
+            if not dismissed:
+                dialog.reject()
+
         self.bridge.log.connect(loading_message, Qt.QueuedConnection)
         self.bridge.progress.connect(loading_progress, Qt.QueuedConnection)
         self._run("Downloading Xbox saves …", saves.prepare_xbox_import,
-                  cancel, after=ready, cancel=cancel.set, on_error=dialog.reject)
+                  cancel, after=ready, cancel=cancel.set, on_error=reject_if_open)
         accepted = dialog.exec() == QDialog.Accepted
         dismissed = True
         if temporary is None:
@@ -720,13 +731,20 @@ class MainWindow(QMainWindow):
                                     "launcher anyway? (The game keeps running.)") != QMessageBox.Yes:
                 event.ignore()
                 return
-        if self.task is not None:
+        if self.task is not None and self.task.isRunning():
             if self.cancel_action:
                 self.cancel_action()
-            if not self.task.wait(5000):
-                self.status.setText("Waiting for the current operation to stop …")
+            elif QMessageBox.question(
+                self, "Close launcher",
+                "Finish the current operation in the background and close the launcher when it completes?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            ) != QMessageBox.Yes:
                 event.ignore()
                 return
+            self._close_when_finished = True
+            self.hide()
+            event.ignore()
+            return
         util.set_log_sink(None)
         util.set_progress_sink(None)
         super().closeEvent(event)

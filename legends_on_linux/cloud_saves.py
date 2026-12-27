@@ -12,11 +12,10 @@ from urllib.parse import quote
 
 from . import auth
 from . import config as C
-from .saves import MAX_BLOB, PFN, SCID, _encode
+from .saves import MAX_BLOB, PFN, SAVE_QUOTA, SCID, _encode
 from .util import LolError, info, progress, progress_done
 
 MAX_JSON = 4 * 1024 * 1024
-MAX_SAVE_SPACE = 256 * 1024 * 1024
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -123,7 +122,7 @@ def download_to(destination, *, cancel=None):
                     blob.lower() in names
                     or not re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", identifier)
                     or not 0 <= size <= MAX_BLOB
-                    or used + size > MAX_SAVE_SPACE
+                    or used + size > SAVE_QUOTA
                 ):
                     raise LolError("Xbox returned invalid save blob metadata.")
                 names.add(blob.lower())

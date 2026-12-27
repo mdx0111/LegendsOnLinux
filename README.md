@@ -187,8 +187,10 @@ Set up LegendsOnLinux before importing the XML:
 ./legends-on-linux saves import legends-windows.xml
 ```
 
-If an incoming campaign or container already exists on Linux, the import stops.
-A successful import keeps a backup of the previous save tree.
+The import keeps local copies of shared data such as settings. If an incoming
+campaign already exists or the import would exceed the 256 MiB save quota,
+the import stops before installing any saves. A successful import keeps a
+backup of the previous save tree.
 
 ### Download Xbox saves directly on Linux
 

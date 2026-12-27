@@ -7,6 +7,7 @@ import json
 import threading
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest.mock import patch
 
@@ -90,8 +91,8 @@ class AddOnlyImports(unittest.TestCase):
         status = incoming.stat()
         journal = saves._journal_path(self.root)
         journal.write_text(json.dumps({
-            incoming.name: [status.st_dev, status.st_ino],
-            previous.name: [status.st_dev, status.st_ino],
+            incoming.name: [status.st_dev + 1, status.st_ino],
+            previous.name: [status.st_dev + 1, status.st_ino],
         }))
         saves._rename_new(incoming, self.root / incoming.name)
 
@@ -112,6 +113,38 @@ class AddOnlyImports(unittest.TestCase):
                 with saves._transfer_directory():
                     self.fail("unready prefix accepted")
         self.assertFalse(missing.exists())
+
+    def test_windows_import_preserves_local_settings(self):
+        previous = self.container(self.root, "minecraftpe/options.txt", b"Local")
+        xml = self.root.parent / "windows.xml"
+        document = ET.Element("XbConnectedStorageSpace")
+        containers = ET.SubElement(ET.SubElement(document, "Data"), "Containers")
+        for path, data in (("minecraftpe/options.txt", b"Remote"),
+                           ("minecraftWorlds/new/levelname.txt", b"New campaign")):
+            name = base64.urlsafe_b64encode(path.encode()).decode().rstrip("=")
+            row = ET.SubElement(containers, "Container", name=name)
+            blob = ET.SubElement(ET.SubElement(row, "Blobs"), "Blob", name="blob_0")
+            blob.text = base64.b64encode(data).decode()
+        ET.ElementTree(document).write(xml, encoding="utf-8")
+
+        count, backup = saves.import_windows(self.root, xml)
+
+        self.assertEqual(count, 1)
+        self.assertEqual((previous / "blob_0").read_bytes(), b"Local")
+        self.assertEqual((backup / self.root.name / previous.name / "blob_0").read_bytes(), b"Local")
+        self.assertEqual(len(list(self.root.iterdir())), 2)
+
+    def test_combined_quota_refuses_import_before_writing(self):
+        previous = self.container(self.root, "minecraftWorlds/local/levelname.txt", b"Local")
+        self.container(self.staged, "minecraftWorlds/cloud/levelname.txt", b"Cloud")
+        with patch.object(saves, "SAVE_QUOTA", 9):
+            with self.assertRaisesRegex(LolError, "save quota"):
+                saves._install_staged(self.root, self.staged)
+        self.assertEqual(list(self.root.iterdir()), [previous])
+        self.assertFalse(saves._journal_path(self.root).exists())
+        with patch.object(saves, "SAVE_QUOTA", 10):
+            saves._install_staged(self.root, self.staged)
+        self.assertEqual(len(list(self.root.iterdir())), 2)
 
     def test_picker_marks_existing_world_unavailable(self):
         self.container(self.root, "minecraftWorlds/shared/db/old.ldb", b"local")

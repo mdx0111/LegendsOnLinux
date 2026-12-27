@@ -24,6 +24,7 @@ from .util import LolError, info, ok, write_private
 SCID = f"00000000-0000-0000-0000-{C.TITLE_ID:012x}"
 PFN = "Microsoft.BadgerWin10_8wekyb3d8bbwe"
 MAX_BLOB = 16 * 1024 * 1024
+SAVE_QUOTA = 256 * 1024 * 1024
 MAX_XML = 384 * 1024 * 1024
 ENCODED = re.compile(r"(?:[A-Za-z0-9_-]|%[0-9A-F]{2})+")
 
@@ -192,7 +193,7 @@ def prefix_ready():
 
 def _require_ready_prefix():
     if not prefix_ready():
-        raise LolError("Set up the Wine prefix before importing saves. Use Setup or start the game once.")
+        raise LolError("Set up the Wine prefix before importing saves. Run: legends-on-linux setup")
 
 
 def _rename_new(source, target):
@@ -212,6 +213,14 @@ def _journal_path(root):
     return root.parent / ".legends-import-journal.json"
 
 
+def _sync_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def _recover_import(root):
     journal = _journal_path(root)
     try:
@@ -221,26 +230,31 @@ def _recover_import(root):
     except ValueError as exc:
         raise LolError(f"Could not read the interrupted save import journal at {journal}.") from exc
 
-    if not isinstance(entries, dict) or any(
-        not ENCODED.fullmatch(name)
-        or not isinstance(identity, list)
-        or len(identity) != 2
-        or not all(isinstance(value, int) for value in identity)
-        for name, identity in entries.items()
-    ):
+    if not isinstance(entries, dict):
         raise LolError(f"Invalid save import journal at {journal}.")
+    inodes = {}
+    for name, inode in entries.items():
+        # The first journal format also stored st_dev, which can change at reboot.
+        if isinstance(inode, list) and len(inode) == 2:
+            inode = inode[1]
+        if not ENCODED.fullmatch(name) or type(inode) is not int or inode <= 0:
+            raise LolError(f"Invalid save import journal at {journal}.")
+        inodes[name] = inode
     if root.is_symlink() or (root.exists() and not root.is_dir()):
         raise LolError("The WineGDK save directory is invalid.")
 
-    for name, identity in entries.items():
+    for name, inode in inodes.items():
         directory = root / name
         try:
             status = directory.lstat()
         except FileNotFoundError:
             continue
-        if stat.S_ISDIR(status.st_mode) and [status.st_dev, status.st_ino] == identity:
+        if stat.S_ISDIR(status.st_mode) and status.st_ino == inode:
             shutil.rmtree(directory)
+    if root.exists():
+        _sync_directory(root)
     journal.unlink()
+    _sync_directory(root.parent)
     info("Recovered an interrupted save import.")
 
 
@@ -255,6 +269,19 @@ def _install_staged(root, incoming):
     ):
         raise LolError("An incoming save is already on this PC. No saves were imported.")
 
+    existing_bytes = sum(
+        blob.stat().st_size
+        for container in _entries(root, directories=True)
+        for blob in _entries(container, directories=False)
+    ) if root.exists() else 0
+    incoming_bytes = sum(
+        blob.stat().st_size
+        for container in containers
+        for blob in _entries(container, directories=False)
+    )
+    if existing_bytes + incoming_bytes > SAVE_QUOTA:
+        raise LolError("Import would exceed the 256 MiB Legends save quota. No saves were imported.")
+
     backup = None
     if names:
         backup = Path(tempfile.mkdtemp(prefix="Legends-save-backup-", dir=root.parent))
@@ -268,14 +295,20 @@ def _install_staged(root, incoming):
     root.mkdir(mode=0o700, exist_ok=True)
     entries = {}
     for container in containers:
-        status = container.stat()
-        entries[container.name] = [status.st_dev, status.st_ino]
+        for file in container.iterdir():
+            with file.open("rb") as stream:
+                os.fsync(stream.fileno())
+        _sync_directory(container)
+        entries[container.name] = container.stat().st_ino
     journal = _journal_path(root)
     write_private(journal, json.dumps(entries).encode("utf-8"))
     try:
+        _sync_directory(root.parent)
         for container in containers:
             _rename_new(container, root / container.name)
+        _sync_directory(root)
         journal.unlink()
+        _sync_directory(root.parent)
     except BaseException:
         _recover_import(root)
         raise
@@ -287,7 +320,19 @@ def import_windows(root, source):
         incoming = Path(stage) / "incoming"
         incoming.mkdir(mode=0o700)
         count = _read_windows(source, incoming)
-        return count, _install_staged(root, incoming)
+        _save_inventory(root)
+        existing = {item.name.casefold(): item for item in _entries(root, directories=True)} if root.exists() else {}
+        kept = 0
+        for item in list(incoming.iterdir()):
+            previous = existing.get(item.name.casefold())
+            if previous is not None and not (
+                _world_id(_display_name(item)) or _world_id(_display_name(previous))
+            ):
+                shutil.rmtree(item)
+                kept += 1
+        if kept:
+            info(f"Kept {kept} existing shared save containers.")
+        return count - kept, _install_staged(root, incoming) if count > kept else None
 
 
 @contextmanager
