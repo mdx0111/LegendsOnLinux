@@ -146,6 +146,32 @@ class AddOnlyImports(unittest.TestCase):
             saves._install_staged(self.root, self.staged)
         self.assertEqual(len(list(self.root.iterdir())), 2)
 
+    def test_xbox_shared_data_only_imports_new_containers(self):
+        previous = self.container(self.root, "minecraftpe/options.txt", b"Keep local options")
+        preview = tempfile.TemporaryDirectory(dir=self.root.parent)
+        self.addCleanup(preview.cleanup)
+        snapshot = Path(preview.name) / "snapshot"
+        snapshot.mkdir()
+        matching = self.container(snapshot, "minecraftpe/options.txt", b"Cloud options")
+        new = self.container(snapshot, "minecraftpe/new.txt", b"New cloud data")
+        listing = [{"fileName": entry.name + ",savedgame"} for entry in (matching, new)]
+
+        choice, = saves._xbox_save_choices(snapshot, listing, self.root)
+        self.assertEqual(choice.name, "Other Xbox data")
+        self.assertFalse(choice.conflicts)
+        self.assertEqual(choice.containers, (new.name,))
+        with patch.object(saves, "prefix_ready", return_value=True), \
+             patch.object(saves.prefix, "saves_dir", return_value=self.root.parent):
+            count, backup = saves.import_xbox_selection(preview, [choice])
+
+        self.assertEqual(count, 1)
+        self.assertIsNotNone(backup)
+        self.assertEqual((previous / "blob_0").read_bytes(), b"Keep local options")
+        self.assertEqual((self.root / new.name / "blob_0").read_bytes(), b"New cloud data")
+        choice, = saves._xbox_save_choices(self.root, listing, self.root)
+        self.assertTrue(choice.conflicts)
+        self.assertEqual(choice.containers, ())
+
     def test_picker_marks_existing_world_unavailable(self):
         self.container(self.root, "minecraftWorlds/shared/db/old.ldb", b"local")
         existing = self.container(self.staged, "minecraftWorlds/shared/levelname.txt", b"Existing")

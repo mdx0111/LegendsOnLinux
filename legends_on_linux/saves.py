@@ -167,7 +167,9 @@ def _xbox_save_choices(incoming, listing, local_root):
     choices = []
     for world_id, entries in grouped.items():
         name = "Other Xbox data" if world_id is None else "Unnamed campaign"
-        if world_id is not None:
+        if world_id is None:
+            entries = [item for item in entries if item[0].casefold() not in local_names]
+        else:
             # Prefer the current campaign name over a rolling backup's name.
             for encoded, display, _ in sorted(entries, key=lambda item: item[1]):
                 if not display.endswith("/levelname.txt"):
@@ -180,7 +182,7 @@ def _xbox_save_choices(incoming, listing, local_root):
                         break
         modified = max((str(entry.get("clientFileTime") or "") for _, _, entry in entries), default="")
         containers = tuple(encoded for encoded, _, _ in entries)
-        conflicts = (world_id or "").casefold() in local_worlds or any(
+        conflicts = not containers or (world_id or "").casefold() in local_worlds or any(
             encoded.casefold() in local_names for encoded in containers
         )
         choices.append(XboxSave(world_id, name, modified, containers, conflicts))

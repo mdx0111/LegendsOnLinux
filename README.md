@@ -12,7 +12,7 @@ the game in to Xbox Live.
 > **Status: early.** The game reaches the main menu, signs in to Xbox Live
 > and saves locally. Versus matchmaking works: it has found and joined a game
 > with other players. Joining a friend by invite is untested. Saves stay on
-> this PC. This test checkout can download and import Xbox cloud saves.
+> this PC and do not sync. You can import a copy of your Xbox cloud saves.
 
 ## Why Minecraft Legends needs more than Proton
 
