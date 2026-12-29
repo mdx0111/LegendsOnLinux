@@ -4,9 +4,10 @@
 # Install-test the packages in dist/ in clean containers (podman or docker):
 #   tests/packaging/run.sh            # .deb and AppImage
 #   tests/packaging/run.sh deb        # one of them
+# OUTDIR overrides where the packages are (default: dist/).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-dist=$(cd "$here/../.." && pwd)/dist
+dist=${OUTDIR:-$(cd "$here/../.." && pwd)/dist}
 engine=$(command -v podman || command -v docker)
 what=${1:-all}
 run() {  # image script
